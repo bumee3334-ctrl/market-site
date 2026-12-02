@@ -3,6 +3,7 @@
 
 하는 일
 1. Supabase keywords 표에서 켜져 있는(active) 키워드를 읽어 와 최근 하루치 뉴스를 받음
+   (한 번에 저장하는 기사는 최신 순으로 settings.max_news_per_run 건까지, 기본 500)
 2. 제목에 강조 단어(options 표의 '강조 단어')가 있으면 표시
 3. news 표에 저장하고, 키워드와 연결 (news_keywords)
 4. 같은 소식을 다룬 기사들을 하나로 묶음 (news.group_key)
@@ -214,6 +215,14 @@ def main():
             by_url.setdefault(it["url"], it)
             url_keywords.setdefault(it["url"], set()).add(kw["id"])
         per_kw.append((kw["keyword"], len(items)))
+
+    # 최신 순으로 정렬해 한 번에 저장할 기사 수 제한 (settings.max_news_per_run)
+    max_news = int(settings.get("max_news_per_run", "500"))
+    collected = len(by_url)
+    newest = sorted(by_url.values(), key=lambda it: it["published_at"] or "", reverse=True)[:max_news]
+    by_url = {it["url"]: it for it in newest}
+    if collected > max_news:
+        print(f"받은 기사 {collected}건 중 최신 {max_news}건만 저장합니다\n")
 
     saved = sb_upsert("news", list(by_url.values()), "url", "merge-duplicates")
     id_of = {n["url"]: n["id"] for n in saved}
