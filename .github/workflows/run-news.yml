@@ -3,36 +3,3 @@ name: 뉴스 수집
 # 예약 시간은 UTC 기준입니다 (한국 시간 = UTC + 9시간)
 on:
   workflow_dispatch:
-  schedule:
-    # 평일 아침 07:30~08:55 (한국) 5분마다 = 전날 22:30~23:55 (UTC, 일~목)
-    - cron: "30-55/5 22 * * 0-4"
-    - cron: "*/5 23 * * 0-4"
-    # 평일 낮·저녁 09:00~22:00 (한국) 30분마다 = 00:00~13:00 (UTC, 월~금)
-    - cron: "0,30 0-12 * * 1-5"
-    - cron: "0 13 * * 1-5"
-    # 주말 08:00 · 13:00 · 20:00 (한국)
-    - cron: "0 23 * * 5,6"
-    - cron: "0 4,11 * * 0,6"
-
-concurrency:
-  group: news-collect
-  cancel-in-progress: false
-
-jobs:
-  collect:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: 필요한 도구 설치
-        run: pip install requests
-
-      - name: 뉴스 수집 실행
-        run: python scripts/news_collect.py
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
