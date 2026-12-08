@@ -15,9 +15,9 @@ const state = {
   tab: "market",
   rankList: "거래대금",
   rankInclude: { ...RANK_DEFAULT_INCLUDE },
-  rankings: [], rankDate: null, prevDates: [], prevSets: {},
+  rankings: [], rankDate: null, prevDates: [], prevSets: {}, materials: new Map(),
   stocks: new Map(), // code -> {name, kind, audit_info}
-  news: [], keywords: [], kwFilter: null,
+  news: [], keywords: [], kwFilter: new Set(),
   picks: [], picksDate: null,
 };
 
@@ -89,7 +89,12 @@ async function loadRankings() {
   if (!dates.length) { state.rankings = []; return; }
   state.rankDate = dates[0].trade_date;
   state.prevDates = dates.slice(1).map((d) => d.trade_date);
-  state.rankings = await sb(`rankings?select=list_type,rank,stock_code,stock_name,price,change_rate,volume,trade_value_mil&trade_date=eq.${state.rankDate}&order=rank.asc&limit=1000`);
+  const [rk, mats] = await Promise.all([
+    sb(`rankings?select=list_type,rank,stock_code,stock_name,price,change_rate,volume,trade_value_mil&trade_date=eq.${state.rankDate}&order=rank.asc&limit=1000`),
+    sb(`stock_materials?select=stock_code,material_type,headline,url,news_count,method&trade_date=eq.${state.rankDate}&limit=1000`),
+  ]);
+  state.rankings = rk;
+  state.materials = new Map(mats.map((m) => [m.stock_code, m]));
   // 신규 진입: 직전 거래일들의 (ETF 등 뺀) 50위 안에 한 번도 없던 종목
   state.prevSets = {};
   if (state.prevDates.length) {
@@ -106,6 +111,13 @@ async function loadRankings() {
       state.prevSets[lt] = set;
     }
   }
+}
+function matCell(code) {
+  const m = state.materials.get(code);
+  if (!m || !m.news_count) return `<span class="muted" title="${esc(code)} · 기사 없음">-</span>`;
+  const label = m.material_type || "기사";
+  const tip = `${code} · ${m.method === "제목 규칙" ? "제목으로 추정" : m.method} · 기사 ${m.news_count}건\n${m.headline || ""}`;
+  return `<a class="mat-link ${m.material_type ? "" : "muted"}" href="${esc(m.url || "#")}" target="_blank" rel="noopener" title="${esc(tip)}">${esc(label)}</a>`;
 }
 function renderRankings() {
   document.querySelectorAll("#rank-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.list === state.rankList));
@@ -136,22 +148,25 @@ function renderRankings() {
     return `<tr>
       <td>${i + 1}</td>
       <td class="l"><span class="${isBad(r.stock_code) ? "name-bad" : ""}">${esc(name)}</span>${kind}${isNew ? `<span class="badge new">신규</span>` : ""}${big}${auditBadge(r.stock_code)}</td>
-      <td class="l code">${esc(r.stock_code)}</td>
+      <td class="l mat">${matCell(r.stock_code)}</td>
       <td class="${cls}">${chg > 0 ? "+" : ""}${isNaN(chg) ? "-" : chg.toFixed(2)}%</td>
       <td>${val}</td>
       <td><button class="small" data-pick="${esc(r.stock_code)}" data-name="${esc(name)}" data-src="${esc(lt)}">담기</button></td>
     </tr>`;
   }).join("");
-  $("#rank-list").innerHTML = `<table class="rank"><thead><tr><th>#</th><th class="l">종목</th><th class="l">코드</th><th>등락률</th><th>${valCol}</th><th></th></tr></thead><tbody>${html}</tbody></table>`;
+  $("#rank-list").innerHTML = `<table class="rank"><thead><tr><th>#</th><th class="l">종목</th><th class="l" title="종목 뉴스 제목으로 추정한 기준서 재료 대분류. 마우스를 올리면 근거 기사">재료</th><th>등락률</th><th>${valCol}</th><th></th></tr></thead><tbody>${html}</tbody></table>`;
 }
 
 // ---------- 뉴스 ----------
 async function loadNews() {
   const since = new Date(Date.now() - NEWS_HOURS * 3600e3).toISOString();
-  const [news, kws] = await Promise.all([
-    sb(`news?select=id,title,url,publisher,published_at,group_key,highlights,news_keywords(keyword_id)&published_at=gte.${since}&order=published_at.desc&limit=1000`),
-    sb(`keywords?select=id,keyword&active=eq.true&order=id`),
-  ]);
+  const kws = await sb(`keywords?select=id,keyword&active=eq.true&order=id`);
+  const news = [];
+  for (let off = 0; off < 5000; off += 1000) { // 한 번에 1000건까지만 주므로 나눠 받음
+    const page = await sb(`news?select=id,title,url,publisher,published_at,group_key,highlights,news_keywords(keyword_id)&published_at=gte.${since}&order=published_at.desc,id.desc&limit=1000&offset=${off}`);
+    news.push(...page);
+    if (page.length < 1000) break;
+  }
   state.keywords = kws;
   state.news = news;
 }
@@ -159,8 +174,8 @@ function renderKwChips() {
   const counts = {};
   for (const n of state.news) for (const k of n.news_keywords || []) counts[k.keyword_id] = (counts[k.keyword_id] || 0) + 1;
   $("#kw-chips").innerHTML =
-    `<span class="chip ${state.kwFilter == null ? "on" : ""}" data-kw="">전체 ${state.news.length}</span>` +
-    state.keywords.map((k) => `<span class="chip ${state.kwFilter === k.id ? "on" : ""}" data-kw="${k.id}">${esc(k.keyword.replace(/"/g, ""))} ${counts[k.id] || 0}</span>`).join("");
+    `<span class="chip ${state.kwFilter.size === 0 ? "on" : ""}" data-kw="">전체 ${state.news.length}</span>` +
+    state.keywords.map((k) => `<span class="chip ${state.kwFilter.has(k.id) ? "on" : ""}" data-kw="${k.id}">${esc(k.keyword.replace(/"/g, ""))} ${counts[k.id] || 0}</span>`).join("");
 }
 function renderNews() {
   renderKwChips();
@@ -178,7 +193,7 @@ function renderNews() {
   for (const items of groups.values()) {
     const kwIds = new Set(items.flatMap((n) => (n.news_keywords || []).map((k) => k.keyword_id)));
     const hls = [...new Set(items.flatMap((n) => n.highlights || []))];
-    if (state.kwFilter != null && !kwIds.has(state.kwFilter)) continue;
+    if (state.kwFilter.size && ![...state.kwFilter].some((id) => kwIds.has(id))) continue;
     if (hlOnly && !hls.length) continue;
     if (q && !items.some((n) => n.title.includes(q))) continue;
     const top = items[0];
@@ -412,7 +427,9 @@ function bind() {
   $("#news-hl").onchange = renderNews;
   $("#kw-chips").onclick = (e) => {
     const k = e.target.dataset.kw; if (k === undefined) return;
-    state.kwFilter = k === "" ? null : Number(k); renderNews();
+    if (k === "") state.kwFilter.clear();
+    else { const id = Number(k); state.kwFilter.has(id) ? state.kwFilter.delete(id) : state.kwFilter.add(id); }
+    renderNews();
   };
   $("#news-list").onclick = (e) => {
     if (e.target.dataset.more !== undefined) { const s = e.target.nextElementSibling; s.hidden = !s.hidden; return; }

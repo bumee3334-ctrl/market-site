@@ -142,3 +142,6 @@ body.quiet .name-bad { color: inherit; }
   .top-right #status { display: none; }
 }
 .rank td.code { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rank td.mat { font-size: 12px; }
+.mat-link { color: var(--accent); text-decoration: none; }
+.mat-link:hover { text-decoration: underline; }
