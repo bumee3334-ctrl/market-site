@@ -1,0 +1,471 @@
+// 시황 노트 사이트 1차 버전
+// 읽기: Supabase 공개키(publishable)로 직접 읽음 (RLS 읽기 정책)
+// 쓰기(담기): /api/picks 를 거침 (비밀번호 확인 뒤 서버가 비밀키로 저장)
+
+const SB_URL = "https://vsfywfahdoophsxnyimn.supabase.co";
+const SB_KEY = "sb_publishable_pGks-JRbra2lj1ZNYHkUEg_zV_42YWI"; // 공개용 키 (브라우저에 두는 키)
+
+const RANK_DEFAULT_INCLUDE = { "거래대금": true, "거래량": false, "상승률": false };
+const SHOW_TOP = 50;
+const NEW_ENTRY_DAYS = 5;
+const NEWS_HOURS = 36;
+const LS = "market-site:";
+
+const state = {
+  tab: "market",
+  rankList: "거래대금",
+  rankInclude: { ...RANK_DEFAULT_INCLUDE },
+  rankings: [], rankDate: null, prevDates: [], prevSets: {},
+  stocks: new Map(), // code -> {name, kind, audit_info}
+  news: [], keywords: [], kwFilter: null,
+  picks: [], picksDate: null,
+};
+
+// ---------- 공통 ----------
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (n) => (n == null || isNaN(n) ? "-" : Math.round(n).toLocaleString("ko-KR"));
+const lsGet = (k, d) => { try { const v = localStorage.getItem(LS + k); return v == null ? d : JSON.parse(v); } catch { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(LS + k, JSON.stringify(v)); } catch {} };
+
+function kstDate(d = new Date()) {
+  return new Date(d.getTime() + 9 * 3600e3).toISOString().slice(0, 10);
+}
+function kstTime(iso) {
+  const d = new Date(new Date(iso).getTime() + 9 * 3600e3).toISOString();
+  return { date: d.slice(0, 10), hm: d.slice(11, 16) };
+}
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("on");
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("on"), 1800);
+}
+
+async function sb(path) {
+  const r = await fetch(`${SB_URL}/rest/v1/${path}`, { headers: { apikey: SB_KEY } });
+  if (!r.ok) throw new Error(`Supabase ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  return r.json();
+}
+const inList = (arr) => `(${arr.map((v) => `"${String(v).replace(/"/g, "")}"`).join(",")})`;
+
+// ---------- 탭 ----------
+function defaultTab() {
+  // 시간으로 기본 탭만 정함. 잠그지 않음. 지금은 ①만 완성이라 항상 ①
+  return lsGet("tab", "market");
+}
+function showTab(t) {
+  state.tab = t; lsSet("tab", t);
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+  document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("on", s.id === "tab-" + t));
+}
+
+// ---------- 종목 목록 (자동완성, 구분, 감리) ----------
+async function loadStocks() {
+  const all = [];
+  for (let off = 0; off < 10000; off += 1000) {
+    const page = await sb(`stocks?select=stock_code,name,kind,audit_info&order=stock_code&limit=1000&offset=${off}`);
+    all.push(...page);
+    if (page.length < 1000) break;
+  }
+  state.stocks = new Map(all.map((s) => [s.stock_code, s]));
+  const opts = all
+    .filter((s) => s.kind !== "ETN")
+    .map((s) => `<option value="${esc(s.name)} (${esc(s.stock_code)})"></option>`)
+    .join("");
+  $("#stock-options").innerHTML = opts;
+}
+function auditBadge(code) {
+  const a = state.stocks.get(code)?.audit_info;
+  if (!a || a === "정상") return "";
+  const bad = /거래정지|관리종목|정리매매|상장폐지/.test(a);
+  return `<span class="badge ${bad ? "bad" : "caution"}">${esc(a)}</span>`;
+}
+function isBad(code) {
+  return /거래정지|관리종목|정리매매|상장폐지/.test(state.stocks.get(code)?.audit_info || "");
+}
+
+// ---------- 순위 ----------
+async function loadRankings() {
+  const dates = await sb(`rankings?select=trade_date&list_type=eq.거래대금&rank=eq.1&order=trade_date.desc&limit=${NEW_ENTRY_DAYS + 1}`);
+  if (!dates.length) { state.rankings = []; return; }
+  state.rankDate = dates[0].trade_date;
+  state.prevDates = dates.slice(1).map((d) => d.trade_date);
+  state.rankings = await sb(`rankings?select=list_type,rank,stock_code,stock_name,price,change_rate,volume,trade_value_mil&trade_date=eq.${state.rankDate}&order=rank.asc&limit=1000`);
+  // 신규 진입: 직전 거래일들의 (ETF 등 뺀) 50위 안에 한 번도 없던 종목
+  state.prevSets = {};
+  if (state.prevDates.length) {
+    for (const lt of ["거래대금", "거래량"]) {
+      const rows = await sb(`rankings?select=trade_date,stock_code,rank&list_type=eq.${lt}&trade_date=in.${inList(state.prevDates)}&rank=lte.200&order=trade_date.desc,rank.asc&limit=1000`);
+      const set = new Set();
+      const perDay = {};
+      for (const r of rows) {
+        const k = state.stocks.get(r.stock_code)?.kind;
+        if (k && k !== "일반") continue;
+        perDay[r.trade_date] = (perDay[r.trade_date] || 0) + 1;
+        if (perDay[r.trade_date] <= SHOW_TOP) set.add(r.stock_code);
+      }
+      state.prevSets[lt] = set;
+    }
+  }
+}
+function renderRankings() {
+  document.querySelectorAll("#rank-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.list === state.rankList));
+  const inc = state.rankInclude[state.rankList];
+  $("#rank-etf").checked = inc;
+  $("#rank-date").textContent = state.rankDate ? `${state.rankDate} 마감 기준 · KRX` : "";
+  const lt = state.rankList;
+  let rows = state.rankings.filter((r) => r.list_type === lt);
+  if (!inc) rows = rows.filter((r) => (state.stocks.get(r.stock_code)?.kind || "일반") === "일반");
+  rows = rows.slice(0, SHOW_TOP);
+  const prev = state.prevSets[lt];
+  const nDays = state.prevDates.length;
+  $("#rank-note").textContent =
+    lt === "상승률" ? "목록만 (별도 조사 없음)" :
+    nDays ? `신규 = 직전 ${nDays}거래일의 50위(ETF 등 제외) 안에 없던 종목${nDays < NEW_ENTRY_DAYS ? ` · 데이터가 ${NEW_ENTRY_DAYS}일 쌓이면 정확해짐` : ""}` :
+    "신규 진입은 데이터가 하루 더 쌓이면 표시됨";
+  if (!rows.length) { $("#rank-list").innerHTML = `<div class="empty-line">아직 저장된 순위가 없습니다.</div>`; return; }
+  const valCol = lt === "거래량" ? "거래량(만주)" : "거래대금(억)";
+  const html = rows.map((r, i) => {
+    const s = state.stocks.get(r.stock_code);
+    const kind = s?.kind && s.kind !== "일반" ? `<span class="badge kind">${esc(s.kind)}</span>` : "";
+    const isNew = prev && lt !== "상승률" && (s?.kind || "일반") === "일반" && !prev.has(r.stock_code);
+    const big = r.trade_value_mil >= 1e6 ? `<span class="badge big">1조↑</span>` : "";
+    const chg = Number(r.change_rate);
+    const cls = chg > 0 ? "up" : chg < 0 ? "down" : "";
+    const val = lt === "거래량" ? fmt(r.volume / 1e4) : fmt(r.trade_value_mil / 100);
+    const name = s?.name || r.stock_name;
+    return `<tr>
+      <td>${i + 1}</td>
+      <td class="l"><span class="${isBad(r.stock_code) ? "name-bad" : ""}">${esc(name)}</span>${kind}${isNew ? `<span class="badge new">신규</span>` : ""}${big}${auditBadge(r.stock_code)}</td>
+      <td class="${cls}">${chg > 0 ? "+" : ""}${isNaN(chg) ? "-" : chg.toFixed(2)}%</td>
+      <td>${val}</td>
+      <td><button class="small" data-pick="${esc(r.stock_code)}" data-name="${esc(name)}" data-src="${esc(lt)}">담기</button></td>
+    </tr>`;
+  }).join("");
+  $("#rank-list").innerHTML = `<table class="rank"><thead><tr><th>#</th><th class="l">종목</th><th>등락률</th><th>${valCol}</th><th></th></tr></thead><tbody>${html}</tbody></table>`;
+}
+
+// ---------- 뉴스 ----------
+async function loadNews() {
+  const since = new Date(Date.now() - NEWS_HOURS * 3600e3).toISOString();
+  const [news, kws] = await Promise.all([
+    sb(`news?select=id,title,url,publisher,published_at,group_key,highlights,news_keywords(keyword_id)&published_at=gte.${since}&order=published_at.desc&limit=1000`),
+    sb(`keywords?select=id,keyword&active=eq.true&order=id`),
+  ]);
+  state.keywords = kws;
+  state.news = news;
+}
+function renderKwChips() {
+  const counts = {};
+  for (const n of state.news) for (const k of n.news_keywords || []) counts[k.keyword_id] = (counts[k.keyword_id] || 0) + 1;
+  $("#kw-chips").innerHTML =
+    `<span class="chip ${state.kwFilter == null ? "on" : ""}" data-kw="">전체 ${state.news.length}</span>` +
+    state.keywords.map((k) => `<span class="chip ${state.kwFilter === k.id ? "on" : ""}" data-kw="${k.id}">${esc(k.keyword.replace(/"/g, ""))} ${counts[k.id] || 0}</span>`).join("");
+}
+function renderNews() {
+  renderKwChips();
+  const q = $("#news-q").value.trim();
+  const hlOnly = $("#news-hl").checked;
+  const kwName = Object.fromEntries(state.keywords.map((k) => [k.id, k.keyword.replace(/"/g, "")]));
+  const groups = new Map();
+  for (const n of state.news) {
+    const key = n.group_key || "n" + n.id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(n);
+  }
+  const today = kstDate();
+  const out = [];
+  for (const items of groups.values()) {
+    const kwIds = new Set(items.flatMap((n) => (n.news_keywords || []).map((k) => k.keyword_id)));
+    const hls = [...new Set(items.flatMap((n) => n.highlights || []))];
+    if (state.kwFilter != null && !kwIds.has(state.kwFilter)) continue;
+    if (hlOnly && !hls.length) continue;
+    if (q && !items.some((n) => n.title.includes(q))) continue;
+    const top = items[0];
+    const t = kstTime(top.published_at);
+    const when = t.date === today ? t.hm : t.date.slice(5).replace("-", "/");
+    const rest = items.slice(1);
+    out.push(`<div class="news">
+      <div class="line">
+        <span class="time">${when}</span>
+        <a href="${esc(top.url)}" target="_blank" rel="noopener">${hls.map((h) => `<span class="hl">${esc(h)}</span>`).join("")}${esc(top.title)}</a>
+        <span class="pub">${esc(top.publisher || "")}${[...kwIds].slice(0, 2).map((id) => `<span class="kw">#${esc(kwName[id] || "")}</span>`).join("")}</span>
+        <button class="small" data-pick="" data-reason="${esc(top.title)}" data-src="뉴스">담기</button>
+      </div>
+      ${rest.length ? `<div class="more" data-more>비슷한 기사 ${rest.length}건 ▾</div>
+      <div class="sub" hidden>${rest.map((n) => `<div><a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.title)}</a> <span class="pub">${esc(n.publisher || "")}</span></div>`).join("")}</div>` : ""}
+    </div>`);
+  }
+  $("#news-list").innerHTML = out.length ? out.join("") : `<div class="empty-line">조건에 맞는 뉴스가 없습니다.</div>`;
+}
+
+// ---------- 모바일로 옮길 종목 ----------
+async function loadPicks() {
+  const day = state.picksDate || kstDate();
+  const today = kstDate();
+  let rows;
+  if (day === today) {
+    rows = await sb(`picks?select=*&or=(pick_date.eq.${today},keep.is.true)&order=picked_at.asc&limit=500`);
+    // 같은 종목이 오늘 다시 담겼으면 오늘 것만
+    const byCode = new Map();
+    for (const r of rows) {
+      const prev = byCode.get(r.stock_code);
+      if (!prev || r.pick_date >= prev.pick_date) byCode.set(r.stock_code, r);
+    }
+    rows = [...byCode.values()];
+  } else {
+    rows = await sb(`picks?select=*&pick_date=eq.${day}&order=picked_at.asc&limit=500`);
+  }
+  state.picks = rows;
+}
+function renderPicks() {
+  const today = kstDate();
+  const isToday = (state.picksDate || today) === today;
+  if (!state.picks.length) {
+    $("#picks-list").innerHTML = `<div class="empty-line">${isToday ? "오늘 담은 종목이 없습니다. 뉴스나 순위의 \"담기\"를 누르세요." : "이 날짜에 담은 종목이 없습니다."}</div>`;
+    return;
+  }
+  $("#picks-list").innerHTML = state.picks.map((p) => {
+    const days = Math.round((new Date(today) - new Date(p.first_picked_on)) / 86400e3) + 1;
+    const t = kstTime(p.picked_at);
+    const since = p.first_picked_on !== today ? ` · ${p.first_picked_on.slice(5).replace("-", "/")}부터 ${days}일째` : "";
+    return `<div class="pick ${p.moved ? "moved" : ""}" data-id="${p.id}">
+      <input type="checkbox" data-act="moved" ${p.moved ? "checked" : ""} title="모바일에 옮김">
+      <span class="name"><b class="${isBad(p.stock_code) ? "name-bad" : ""}">${esc(p.stock_name || p.stock_code)}</b> <span class="muted">${esc(p.stock_code)}</span>${auditBadge(p.stock_code)}</span>
+      <span class="reason" title="${esc(p.reason || "")}">${esc(p.reason || "")}</span>
+      <span class="meta">${t.date === today ? t.hm : t.date.slice(5)}${since}</span>
+      <span class="tools">
+        <label class="switch"><input type="checkbox" data-act="keep" ${p.keep ? "checked" : ""}>계속 보기</label>
+        <button class="small" data-act="copy">코드 복사</button>
+        <button class="small" data-act="del" title="목록에서 지우기">×</button>
+      </span>
+    </div>`;
+  }).join("");
+}
+
+// 비밀번호
+function getPass() { return lsGet("pickPass", ""); }
+function askPass() {
+  return new Promise((resolve) => {
+    const d = $("#pass-dialog");
+    $("#pass-input").value = ""; $("#pass-msg").textContent = "";
+    d.showModal();
+    $("#pass-cancel").onclick = () => { d.close(); resolve(false); };
+    $("#pass-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const pw = $("#pass-input").value;
+      const ok = await api({ action: "check" }, pw).then(() => true).catch(() => false);
+      if (!ok) { $("#pass-msg").textContent = "비밀번호가 맞지 않습니다."; return; }
+      lsSet("pickPass", pw); d.close(); resolve(true);
+    };
+  });
+}
+async function api(body, pass = getPass()) {
+  const r = await fetch("/api/picks", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-pick-pass": pass },
+    body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { lsSet("pickPass", ""); throw Object.assign(new Error("비밀번호"), { auth: true }); }
+  if (!r.ok) throw new Error(j.error || `오류 ${r.status}`);
+  return j;
+}
+async function withPass(fn) {
+  if (!getPass() && !(await askPass())) return;
+  try { return await fn(); }
+  catch (e) {
+    if (e.auth && (await askPass())) return fn();
+    toast(e.auth ? "비밀번호가 필요합니다" : e.message);
+  }
+}
+
+function parseStockInput(v) {
+  v = v.trim();
+  const m = v.match(/\(([0-9A-Z]{6,7})\)\s*$/);
+  if (m && state.stocks.has(m[1])) return state.stocks.get(m[1]);
+  if (state.stocks.has(v)) return state.stocks.get(v);
+  for (const s of state.stocks.values()) if (s.name === v) return s;
+  return null;
+}
+function openPickDialog({ code = "", name = "", reason = "", source = "직접" } = {}) {
+  const d = $("#pick-dialog");
+  $("#pd-stock").value = code ? `${name} (${code})` : "";
+  $("#pd-reason").value = reason;
+  $("#pd-source").value = source;
+  $("#pd-msg").textContent = "";
+  d.showModal();
+  (code ? $("#pd-reason") : $("#pd-stock")).focus();
+}
+async function submitPick() {
+  const s = parseStockInput($("#pd-stock").value);
+  if (!s) { $("#pd-msg").textContent = "목록에서 종목을 골라 주세요."; return; }
+  const reason = $("#pd-reason").value.trim() || ($("#pd-source").value === "직접" ? "" : $("#pd-source").value + " 목록");
+  $("#pick-dialog").close();
+  await withPass(async () => {
+    await api({ action: "add", stock_code: s.stock_code, stock_name: s.name, reason, source: $("#pd-source").value });
+    toast(`${s.name} 담음`);
+    state.picksDate = null; $("#picks-date").value = kstDate();
+    await loadPicks(); renderPicks();
+  });
+}
+
+// ---------- 손절 계산기 ----------
+function calcState() {
+  return lsGet("calc", { loss: 200000, cap: 10000000, rows: [{ stock: "", buy: "", stop: "", target: "" }], qRange: "", qPrice: "" });
+}
+function renderCalc() {
+  const c = calcState();
+  $("#calc-loss").value = c.loss; $("#calc-cap").value = c.cap;
+  $("#q-range").value = c.qRange; $("#q-price").value = c.qPrice;
+  $("#calc-rows").innerHTML = c.rows.map((r, i) => `<tr data-i="${i}">
+    <td><input class="stock" data-f="stock" value="${esc(r.stock)}" list="stock-options" placeholder="종목"></td>
+    <td><input type="number" data-f="buy" value="${esc(r.buy)}"></td>
+    <td><input type="number" data-f="stop" value="${esc(r.stop)}"></td>
+    <td><input type="number" data-f="target" value="${esc(r.target)}" placeholder="선택"></td>
+    <td data-o="gap"></td><td data-o="pct"></td><td data-o="qty"></td><td data-o="real"></td><td data-o="total"></td><td data-o="rr"></td>
+    <td><button class="small" data-del="${i}">×</button></td></tr>`).join("");
+  computeCalc();
+}
+function readCalc() {
+  const c = calcState();
+  c.loss = Number($("#calc-loss").value) || 0;
+  c.cap = Number($("#calc-cap").value) || 0;
+  c.qRange = $("#q-range").value; c.qPrice = $("#q-price").value;
+  c.rows = [...document.querySelectorAll("#calc-rows tr")].map((tr) => {
+    const g = (f) => tr.querySelector(`[data-f=${f}]`).value;
+    return { stock: g("stock"), buy: g("buy"), stop: g("stop"), target: g("target") };
+  });
+  lsSet("calc", c);
+  return c;
+}
+function computeCalc() {
+  const c = readCalc();
+  const qr = Number(c.qRange), qp = Number(c.qPrice);
+  if (qr > 0 && c.loss > 0) {
+    const exact = c.loss / qr, q = Math.floor(exact);
+    $("#q-out").textContent = `${fmt(q)}주 (${exact.toFixed(1)})` + (qp > 0 ? ` · 총 ${fmt(q * qp)}원` : "");
+  } else $("#q-out").textContent = "-";
+  document.querySelectorAll("#calc-rows tr").forEach((tr, i) => {
+    const r = c.rows[i];
+    const buy = Number(r.buy), stop = Number(r.stop), target = Number(r.target);
+    const o = (k, v) => (tr.querySelector(`[data-o=${k}]`).innerHTML = v);
+    tr.classList.remove("over");
+    if (!(buy > 0 && stop > 0 && buy > stop)) {
+      ["gap", "pct", "qty", "real", "total", "rr"].forEach((k) => o(k, ""));
+      if (buy > 0 && stop >= buy) o("gap", `<span class="note">손절가는 매수가보다 낮게</span>`);
+      return;
+    }
+    const gap = buy - stop;
+    let qty = Math.floor(c.loss / gap);
+    o("gap", fmt(gap));
+    o("pct", `-${((gap / buy) * 100).toFixed(1)}%`);
+    o("rr", target > buy ? `1 : ${((target - buy) / gap).toFixed(2)}` : "-");
+    if (c.cap > 0 && qty * buy > c.cap) {
+      const capQty = Math.floor(c.cap / buy);
+      tr.classList.add("over");
+      o("qty", `${fmt(qty)}<div class="note">상한 안: ${fmt(capQty)}주</div>`);
+      o("real", `${fmt(qty * gap)}<div class="note">상한 안: ${fmt(capQty * gap)}</div>`);
+      o("total", `${fmt(qty * buy)}<div class="note">상한 초과</div>`);
+    } else {
+      o("qty", fmt(qty)); o("real", fmt(qty * gap)); o("total", fmt(qty * buy));
+    }
+  });
+}
+
+// ---------- 불러오기 ----------
+async function loadAll() {
+  $("#status").textContent = "불러오는 중…";
+  try {
+    await loadStocks();
+    await Promise.all([loadRankings(), loadNews(), loadPicks()]);
+    renderRankings(); renderNews(); renderPicks();
+    const last = state.news[0] ? kstTime(state.news[0].published_at).hm : "-";
+    $("#status").textContent = `최근 기사 ${last} · ${new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })} 갱신`;
+  } catch (e) {
+    console.error(e);
+    $("#status").textContent = "불러오기 실패: " + e.message;
+  }
+}
+async function refreshLight() {
+  try {
+    await Promise.all([loadNews(), loadPicks()]);
+    renderNews(); renderPicks();
+    const last = state.news[0] ? kstTime(state.news[0].published_at).hm : "-";
+    $("#status").textContent = `최근 기사 ${last} · ${new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })} 갱신`;
+  } catch (e) { console.error(e); }
+}
+
+// ---------- 이벤트 ----------
+function bind() {
+  $("#tabs").onclick = (e) => { const t = e.target.dataset.tab; if (t) showTab(t); };
+  $("#refresh").onclick = loadAll;
+  $("#quiet").checked = lsGet("quiet", false);
+  document.body.classList.toggle("quiet", $("#quiet").checked);
+  $("#quiet").onchange = (e) => { lsSet("quiet", e.target.checked); document.body.classList.toggle("quiet", e.target.checked); };
+
+  $("#rank-tabs").onclick = (e) => { const l = e.target.dataset.list; if (l) { state.rankList = l; renderRankings(); } };
+  $("#rank-etf").onchange = (e) => { state.rankInclude[state.rankList] = e.target.checked; lsSet("rankInclude", state.rankInclude); renderRankings(); };
+  state.rankInclude = { ...RANK_DEFAULT_INCLUDE, ...lsGet("rankInclude", {}) };
+
+  $("#news-q").oninput = renderNews;
+  $("#news-hl").onchange = renderNews;
+  $("#kw-chips").onclick = (e) => {
+    const k = e.target.dataset.kw; if (k === undefined) return;
+    state.kwFilter = k === "" ? null : Number(k); renderNews();
+  };
+  $("#news-list").onclick = (e) => {
+    if (e.target.dataset.more !== undefined) { const s = e.target.nextElementSibling; s.hidden = !s.hidden; return; }
+  };
+
+  // 담기 버튼 (뉴스, 순위 공통)
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-pick]");
+    if (!b) return;
+    const code = b.dataset.pick;
+    openPickDialog({ code, name: b.dataset.name || state.stocks.get(code)?.name || "", reason: b.dataset.reason || "", source: b.dataset.src });
+  });
+  $("#pick-add").onclick = () => openPickDialog({});
+  $("#pd-cancel").onclick = () => $("#pick-dialog").close();
+  $("#pick-form").onsubmit = (e) => { e.preventDefault(); submitPick(); };
+
+  $("#picks-date").value = kstDate();
+  $("#picks-date").onchange = async (e) => { state.picksDate = e.target.value || null; await loadPicks(); renderPicks(); };
+  $("#picks-list").onclick = async (e) => {
+    const row = e.target.closest(".pick"); if (!row) return;
+    const id = Number(row.dataset.id);
+    const p = state.picks.find((x) => x.id === id);
+    const act = e.target.dataset.act;
+    if (act === "copy") {
+      try { await navigator.clipboard.writeText(p.stock_code); toast(`${p.stock_code} 복사됨`); }
+      catch { prompt("복사해서 쓰세요", p.stock_code); }
+      return;
+    }
+    if (act === "del") {
+      if (!confirm(`${p.stock_name}을(를) 이 날짜 목록에서 지울까요?`)) return;
+      await withPass(async () => { await api({ action: "delete", id }); await loadPicks(); renderPicks(); });
+    }
+  };
+  $("#picks-list").onchange = async (e) => {
+    const act = e.target.dataset.act; if (act !== "moved" && act !== "keep") return;
+    const id = Number(e.target.closest(".pick").dataset.id);
+    const val = e.target.checked;
+    await withPass(async () => { await api({ action: "update", id, fields: { [act]: val } }); });
+    await loadPicks(); renderPicks();
+  };
+
+  // 계산기
+  ["#calc-loss", "#calc-cap", "#q-range", "#q-price"].forEach((s) => ($(s).oninput = computeCalc));
+  $("#calc-rows").oninput = computeCalc;
+  $("#calc-rows").onclick = (e) => {
+    const i = e.target.dataset.del; if (i === undefined) return;
+    const c = readCalc(); c.rows.splice(Number(i), 1); if (!c.rows.length) c.rows.push({ stock: "", buy: "", stop: "", target: "" });
+    lsSet("calc", c); renderCalc();
+  };
+  $("#calc-add").onclick = () => { const c = readCalc(); c.rows.push({ stock: "", buy: "", stop: "", target: "" }); lsSet("calc", c); renderCalc(); };
+}
+
+bind();
+showTab(defaultTab());
+renderCalc();
+loadAll();
+setInterval(refreshLight, 5 * 60e3); // 뉴스·담은 종목은 5분마다 새로

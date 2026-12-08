@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>시황 노트</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <nav class="tabs" id="tabs">
+    <button data-tab="market">① 장중 시황</button>
+    <button data-tab="note">② 탐구 노트</button>
+    <button data-tab="study">③ 종목탐구</button>
+  </nav>
+  <div class="top-right">
+    <span id="status" class="muted"></span>
+    <button id="refresh" title="새로 불러오기">새로고침</button>
+    <label class="switch"><input type="checkbox" id="quiet"> 조용한 화면</label>
+  </div>
+</header>
+
+<main>
+  <section id="tab-market" class="tab">
+    <!-- 모바일로 옮길 종목 -->
+    <div class="card" id="picks-card">
+      <div class="card-head">
+        <h2>모바일로 옮길 종목</h2>
+        <div class="head-tools">
+          <input type="date" id="picks-date" title="지난 날짜 기록 보기">
+          <button id="pick-add" class="small">+ 직접 담기</button>
+        </div>
+      </div>
+      <div id="picks-list"></div>
+    </div>
+
+    <div class="grid">
+      <!-- 뉴스 -->
+      <div class="card" id="news-card">
+        <div class="card-head">
+          <h2>뉴스</h2>
+          <div class="head-tools">
+            <input type="search" id="news-q" placeholder="제목 검색">
+            <label class="switch"><input type="checkbox" id="news-hl"> 강조만</label>
+          </div>
+        </div>
+        <div id="kw-chips" class="chips"></div>
+        <div id="news-list"></div>
+      </div>
+
+      <!-- 순위 -->
+      <div class="card" id="rank-card">
+        <div class="card-head">
+          <h2>순위 <span id="rank-date" class="muted small-text"></span></h2>
+          <div class="head-tools">
+            <label class="switch"><input type="checkbox" id="rank-etf"> ETF·ETN·스팩·우선주 포함</label>
+          </div>
+        </div>
+        <div class="subtabs" id="rank-tabs">
+          <button data-list="거래대금">거래대금</button>
+          <button data-list="거래량">거래량</button>
+          <button data-list="상승률">상승률</button>
+        </div>
+        <div id="rank-note" class="muted small-text"></div>
+        <div id="rank-list"></div>
+      </div>
+    </div>
+
+    <!-- 손절 계산기 -->
+    <div class="card" id="calc-card">
+      <div class="card-head">
+        <h2>손절 계산기</h2>
+        <div class="head-tools">
+          <label>손절금 <input type="number" id="calc-loss" step="10000"></label>
+          <label>투입 상한 <input type="number" id="calc-cap" step="100000"></label>
+        </div>
+      </div>
+      <div class="quick">
+        빠른 계산: 손절 범위 <input type="number" id="q-range" placeholder="원"> 원,
+        주가 <input type="number" id="q-price" placeholder="원"> 원 →
+        <b id="q-out">-</b>
+      </div>
+      <table class="calc">
+        <thead><tr>
+          <th>종목</th><th>매수가</th><th>손절가</th><th>목표가</th>
+          <th>손절 폭</th><th>손절률</th><th>수량</th><th>실제 손실</th><th>총 투입</th><th>손익비</th><th></th>
+        </tr></thead>
+        <tbody id="calc-rows"></tbody>
+      </table>
+      <button id="calc-add" class="small">+ 행 추가</button>
+    </div>
+  </section>
+
+  <section id="tab-note" class="tab">
+    <div class="card empty">② 탐구 노트는 3단계에서 만듭니다. (날짜별 노트, 범식님 선택 칸 입력)</div>
+  </section>
+  <section id="tab-study" class="tab">
+    <div class="card empty">③ 종목탐구는 4단계에서 만듭니다. (재료 탐색, DART 공시·재무)</div>
+  </section>
+</main>
+
+<!-- 담기 창 -->
+<dialog id="pick-dialog">
+  <form method="dialog" id="pick-form">
+    <h3>모바일로 옮길 종목에 담기</h3>
+    <label>종목 <input id="pd-stock" list="stock-options" placeholder="종목명 또는 코드" autocomplete="off" required></label>
+    <label>담은 이유 <input id="pd-reason" placeholder="한 줄"></label>
+    <input type="hidden" id="pd-source">
+    <p id="pd-msg" class="warn"></p>
+    <div class="dialog-btns">
+      <button value="cancel" type="button" id="pd-cancel">취소</button>
+      <button value="ok" id="pd-ok">담기</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 비밀번호 창 -->
+<dialog id="pass-dialog">
+  <form method="dialog" id="pass-form">
+    <h3>담기 비밀번호</h3>
+    <p class="muted">처음 한 번만 넣으면 이 브라우저에서는 계속 담을 수 있습니다.</p>
+    <input type="password" id="pass-input" autocomplete="current-password" required>
+    <p id="pass-msg" class="warn"></p>
+    <div class="dialog-btns">
+      <button type="button" id="pass-cancel">취소</button>
+      <button value="ok">확인</button>
+    </div>
+  </form>
+</dialog>
+
+<datalist id="stock-options"></datalist>
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
