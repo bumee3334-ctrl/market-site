@@ -59,8 +59,9 @@ def fetch(query):
 
 
 def has_name(title, name):
-    if re.fullmatch(r"[A-Za-z0-9&.\- ]+", name):  # 영문 이름은 단어 경계로
-        return re.search(r"(?<![A-Za-z])" + re.escape(name) + r"(?![A-Za-z])", title) is not None
+    if re.fullmatch(r"[A-Za-z0-9&.\- ]+", name):
+        # 영문 이름은 단어 경계로. 뒤에 한글이 두 글자 이상 붙으면 다른 회사 이름으로 봄 (예: SK하이닉스, DB손해보험)
+        return re.search(r"(?<![A-Za-z])" + re.escape(name) + r"(?![A-Za-z]|[가-힣]{2})", title) is not None
     return name in title
 
 
@@ -104,11 +105,16 @@ for lt, n in TOP.items():
 saved_news = linked = typed = 0
 mats = []
 for code, name in targets:
-    try:
-        items = [it for it in fetch(f"{name} 주가") if has_name(it["title"], name)]
-    except Exception as e:
-        print("RSS 실패", code, e)
-        time.sleep(1)
+    items = None
+    for wait in (0, 10, 30):  # 구글이 너무 잦다고(429) 하면 쉬었다가 다시
+        time.sleep(wait)
+        try:
+            items = [it for it in fetch(f"{name} 주가") if has_name(it["title"], name)]
+            break
+        except Exception as e:
+            err = e
+    if items is None:
+        print("RSS 실패", code, err)
         continue
     items = list({it["url"]: it for it in items}.values())
     items.sort(key=lambda x: x["published_at"] or "", reverse=True)
@@ -128,7 +134,7 @@ for code, name in targets:
     mats.append({"trade_date": trade_date, "stock_code": code, "material_type": mtype,
                  "headline": head, "url": url, "news_count": len(items), "method": "제목 규칙",
                  "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
-    time.sleep(0.7)
+    time.sleep(1.5)
 
 # 노트에서 확인한 값(method='Claude 확인')은 덮어쓰지 않음
 done = {m["stock_code"] for m in (sb.get("stock_materials", "select=stock_code&trade_date=eq.%s&method=neq.제목 규칙" % trade_date) or [])}
