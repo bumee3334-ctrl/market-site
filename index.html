@@ -22,6 +22,30 @@
 
 <main>
   <section id="tab-market" class="tab">
+    <!-- 손절 계산기 -->
+    <div class="card" id="calc-card">
+      <div class="card-head">
+        <h2>손절 계산기</h2>
+        <div class="head-tools">
+          <label>손절금 <input type="number" id="calc-loss" step="10000"></label>
+          <label>투입 상한 <input type="number" id="calc-cap" step="100000"></label>
+        </div>
+      </div>
+      <div class="quick">
+        빠른 계산: 손절 범위 <input type="number" id="q-range" placeholder="원"> 원,
+        주가 <input type="number" id="q-price" placeholder="원"> 원 →
+        <b id="q-out">-</b>
+      </div>
+      <table class="calc">
+        <thead><tr>
+          <th>종목</th><th>매수가</th><th>손절가</th><th>목표가</th>
+          <th>손절 폭</th><th>손절률</th><th>수량</th><th>실제 손실</th><th>총 투입</th><th>손익비</th><th></th>
+        </tr></thead>
+        <tbody id="calc-rows"></tbody>
+      </table>
+      <button id="calc-add" class="small">+ 행 추가</button>
+    </div>
+
     <!-- 모바일로 옮길 종목 -->
     <div class="card" id="picks-card">
       <div class="card-head">
@@ -66,29 +90,6 @@
       </div>
     </div>
 
-    <!-- 손절 계산기 -->
-    <div class="card" id="calc-card">
-      <div class="card-head">
-        <h2>손절 계산기</h2>
-        <div class="head-tools">
-          <label>손절금 <input type="number" id="calc-loss" step="10000"></label>
-          <label>투입 상한 <input type="number" id="calc-cap" step="100000"></label>
-        </div>
-      </div>
-      <div class="quick">
-        빠른 계산: 손절 범위 <input type="number" id="q-range" placeholder="원"> 원,
-        주가 <input type="number" id="q-price" placeholder="원"> 원 →
-        <b id="q-out">-</b>
-      </div>
-      <table class="calc">
-        <thead><tr>
-          <th>종목</th><th>매수가</th><th>손절가</th><th>목표가</th>
-          <th>손절 폭</th><th>손절률</th><th>수량</th><th>실제 손실</th><th>총 투입</th><th>손익비</th><th></th>
-        </tr></thead>
-        <tbody id="calc-rows"></tbody>
-      </table>
-      <button id="calc-add" class="small">+ 행 추가</button>
-    </div>
   </section>
 
   <section id="tab-note" class="tab">

@@ -136,12 +136,13 @@ function renderRankings() {
     return `<tr>
       <td>${i + 1}</td>
       <td class="l"><span class="${isBad(r.stock_code) ? "name-bad" : ""}">${esc(name)}</span>${kind}${isNew ? `<span class="badge new">신규</span>` : ""}${big}${auditBadge(r.stock_code)}</td>
+      <td class="l code">${esc(r.stock_code)}</td>
       <td class="${cls}">${chg > 0 ? "+" : ""}${isNaN(chg) ? "-" : chg.toFixed(2)}%</td>
       <td>${val}</td>
       <td><button class="small" data-pick="${esc(r.stock_code)}" data-name="${esc(name)}" data-src="${esc(lt)}">담기</button></td>
     </tr>`;
   }).join("");
-  $("#rank-list").innerHTML = `<table class="rank"><thead><tr><th>#</th><th class="l">종목</th><th>등락률</th><th>${valCol}</th><th></th></tr></thead><tbody>${html}</tbody></table>`;
+  $("#rank-list").innerHTML = `<table class="rank"><thead><tr><th>#</th><th class="l">종목</th><th class="l">코드</th><th>등락률</th><th>${valCol}</th><th></th></tr></thead><tbody>${html}</tbody></table>`;
 }
 
 // ---------- 뉴스 ----------
