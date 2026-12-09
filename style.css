@@ -194,3 +194,10 @@ body.quiet #news-mode.on { background: #888; border-color: #888; }
 #brief-card .brief li { margin: 2px 0; }
 #brief-card .brief table.mdt { margin: 6px 0; }
 #brief-card .brief p { margin: 4px 0; color: var(--muted); font-size: 12px; }
+
+/* 기간 추적 */
+#track-card .trk-date { font-size: 14px; margin: 14px 0 4px; }
+#track-card table.mdt td, #track-card table.mdt th { text-align: right; }
+#track-card table.mdt td:first-child, #track-card table.mdt th:first-child,
+#track-card table.mdt td.small-text { text-align: left; }
+#track-sum table.mdt { margin-bottom: 2px; }

@@ -795,3 +795,68 @@ document.querySelector('#tabs button[data-tab="note"]').addEventListener("click"
   if (!noteState.dates.length) { await loadNoteDates(); await loadNote(); }
 });
 if (state.tab === "note") loadNoteDates().then(loadNote);
+
+
+// ---------- ③ 신규 진입 기간 추적 ----------
+const trk = { rows: [], why: new Set(), mat: new Set(), showDates: 5, loaded: false };
+const TRK_COLS = [["r1", "+1일"], ["r5", "+5일"], ["r20", "+20일"], ["r60", "+60일"], ["max_up20", "20일 최고"], ["max_dn20", "20일 최저"]];
+const fmtPct = (v) => (v == null ? `<span class="muted">-</span>` : `<span class="${v > 0 ? "up" : v < 0 ? "down" : ""}">${v > 0 ? "+" : ""}${Number(v).toFixed(1)}%</span>`);
+
+async function loadTracking() {
+  trk.rows = await sb(`period_tracking?select=*&order=entry_date.desc,entry_change.desc&limit=1000`);
+  trk.loaded = true;
+  renderTracking();
+}
+function trkWhyList(r) { return String(r.reason || "").split("·").filter(Boolean); }
+function renderTracking() {
+  const all = trk.rows;
+  const whys = ["거래대금 신규", "거래량 신규", "상한가"];
+  const mats = [...new Set(all.map((r) => r.mat_guess || "재료 모름"))].sort();
+  const cnt = (f) => all.filter(f).length;
+  $("#track-why").innerHTML = `<span class="muted small-text">구분</span> ` +
+    `<span class="chip ${trk.why.size ? "" : "on"}" data-why="">전체 ${all.length}</span>` +
+    whys.map((w) => `<span class="chip ${trk.why.has(w) ? "on" : ""}" data-why="${w}">${w} ${cnt((r) => trkWhyList(r).includes(w))}</span>`).join("");
+  $("#track-mat").innerHTML = `<span class="muted small-text">재료</span> ` +
+    `<span class="chip ${trk.mat.size ? "" : "on"}" data-mat="">전체</span>` +
+    mats.map((m) => `<span class="chip ${trk.mat.has(m) ? "on" : ""}" data-mat="${esc(m)}">${esc(m)} ${cnt((r) => (r.mat_guess || "재료 모름") === m)}</span>`).join("");
+
+  const rows = all.filter((r) => (!trk.why.size || trkWhyList(r).some((w) => trk.why.has(w))) &&
+                                 (!trk.mat.size || trk.mat.has(r.mat_guess || "재료 모름")));
+  // 요약: 기간별 건수, 평균, 중앙값, 오른 비율
+  const stat = (k) => {
+    const v = rows.map((r) => r[k]).filter((x) => x != null).map(Number).sort((a, b) => a - b);
+    if (!v.length) return null;
+    const avg = v.reduce((a, b) => a + b, 0) / v.length;
+    const med = v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2;
+    return { n: v.length, avg, med, win: Math.round((100 * v.filter((x) => x > 0).length) / v.length) };
+  };
+  const ss = TRK_COLS.map(([k]) => stat(k));
+  $("#track-sum").innerHTML = `<table class="mdt"><thead><tr><th>${rows.length}종목</th>${TRK_COLS.map(([, l]) => `<th>${l}</th>`).join("")}</tr></thead><tbody>
+    <tr><td>평균</td>${ss.map((x) => `<td>${x ? fmtPct(x.avg) : "-"}</td>`).join("")}</tr>
+    <tr><td>중앙값</td>${ss.map((x) => `<td>${x ? fmtPct(x.med) : "-"}</td>`).join("")}</tr>
+    <tr><td>오른 비율</td>${ss.map((x, i) => `<td>${x && i < 4 ? x.win + "%" : "-"}</td>`).join("")}</tr>
+    <tr><td>표본</td>${ss.map((x) => `<td class="muted">${x ? x.n + "건" : "0건"}</td>`).join("")}</tr></tbody></table>
+    <div class="muted small-text">표본이 30건이 안 되는 칸은 우연일 수 있습니다. 20일 최고·최저는 진입 다음 날부터 20거래일 안의 고가·저가 기준.</div>`;
+
+  // 날짜별 목록
+  const byDate = {};
+  for (const r of rows) (byDate[r.entry_date] ||= []).push(r);
+  const ds = Object.keys(byDate).sort().reverse();
+  const shown = ds.slice(0, trk.showDates);
+  $("#track-list").innerHTML = shown.map((d) => `<h3 class="trk-date">${d.slice(5).replace("-", "/")} 진입 · ${byDate[d].length}종목</h3>
+    <table class="mdt"><thead><tr><th>종목</th><th>구분</th><th>재료</th><th>진입일</th><th>거래대금(억)</th>${TRK_COLS.map(([, l]) => `<th>${l}</th>`).join("")}</tr></thead><tbody>
+    ${byDate[d].map((r) => `<tr><td>${esc(r.stock_name)}</td><td class="small-text">${esc(r.reason)}</td><td class="small-text">${esc(r.mat_guess || "-")}</td>
+      <td>${fmtPct(r.entry_change)}</td><td>${r.entry_value_eok != null ? Number(r.entry_value_eok).toLocaleString() : "-"}</td>
+      ${TRK_COLS.map(([k]) => `<td>${fmtPct(r[k])}</td>`).join("")}</tr>`).join("")}</tbody></table>`).join("") +
+    (ds.length > trk.showDates ? `<button class="small" id="track-more">이전 날짜 더 보기 (${ds.length - trk.showDates}일)</button>` : "") +
+    (!ds.length ? `<div class="empty-line">조건에 맞는 종목이 없습니다.</div>` : "");
+}
+$("#track-card").addEventListener("click", (e) => {
+  const t = e.target;
+  if (t.id === "track-reload") { loadTracking(); return; }
+  if (t.id === "track-more") { trk.showDates += 10; renderTracking(); return; }
+  if (t.dataset.why !== undefined) { const w = t.dataset.why; w ? (trk.why.has(w) ? trk.why.delete(w) : trk.why.add(w)) : trk.why.clear(); renderTracking(); }
+  if (t.dataset.mat !== undefined) { const m = t.dataset.mat; m ? (trk.mat.has(m) ? trk.mat.delete(m) : trk.mat.add(m)) : trk.mat.clear(); renderTracking(); }
+});
+document.querySelector('#tabs button[data-tab="study"]').addEventListener("click", () => { if (!trk.loaded) loadTracking(); });
+if (state.tab === "study") loadTracking();
