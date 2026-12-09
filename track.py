@@ -5,7 +5,7 @@
 #    (차트 TR은 초당 3회 제한이라 0.4초 간격)
 #   python3 track.py           # 보통 실행
 #   python3 track.py --date 2026-12-08   # 그 날짜 신규 진입 다시 등록 (지난 날 채우기)
-import sys, time
+import json, sys, time, urllib.request
 from datetime import datetime, timedelta, timezone
 from kiwoom import call
 import sb
@@ -18,7 +18,12 @@ if "--date" in sys.argv:
 dates = [d["trade_date"] for d in (sb.get("rankings", "select=trade_date&list_type=eq.거래대금&rank=eq.1&order=trade_date.asc") or [])]
 dates = sorted(set(dates))
 if today in dates:
-    n = sb._req("POST", "rpc/track_entries", {"p_date": today})
+    # sb._req 는 주소의 '/'를 바꿔 보내서 rpc 호출이 안 되므로 직접 호출
+    req = urllib.request.Request(sb.URL + "rpc/track_entries", data=json.dumps({"p_date": today}).encode(),
+                                 headers={"apikey": sb.KEY, "Content-Type": "application/json", "User-Agent": sb.UA},
+                                 method="POST")
+    with urllib.request.urlopen(req, timeout=60) as r:
+        n = json.loads(r.read().decode() or "null")
     print(today, "신규 진입 등록:", n)
 elif "--date" in sys.argv:
     raise SystemExit(f"{today} 순위 데이터가 없습니다")
