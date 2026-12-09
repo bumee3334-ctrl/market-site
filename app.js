@@ -20,7 +20,7 @@ const state = {
   stocks: new Map(), // code -> {name, kind, audit_info}
   news: [], keywords: [], kwFilter: new Set(),
   newsMode: "picks", picks2: [], typeFilter: new Set(),
-  picks: [], picksDate: null,
+  picks: [], picksDate: null, fund: new Map(), openFund: new Set(),
 };
 
 // ---------- 공통 ----------
@@ -312,6 +312,33 @@ async function loadPicks() {
     rows = await sb(`picks?select=*&pick_date=eq.${day}&order=picked_at.asc&limit=500`);
   }
   state.picks = rows;
+  const codes = [...new Set(rows.map((r) => r.stock_code))];
+  if (codes.length) {
+    const q = await sb(`stock_quarterly?stock_code=in.${inList(codes)}&select=stock_code,year,quarter,fs_div,op_profit,debt_ratio,reserve_ratio,updated_at&order=year.desc,quarter.desc&limit=2000`);
+    const m = new Map();
+    for (const r of q) { if (!m.has(r.stock_code)) m.set(r.stock_code, []); if (m.get(r.stock_code).length < 8) m.get(r.stock_code).push(r); }
+    state.fund = m;
+  }
+}
+function fundCard(code) {
+  const rows = (state.fund.get(code) || []).slice().reverse(); // 오래된 분기 → 최신 분기
+  if (!rows.length) return `<div class="fund muted">재무 흐름 준비 중입니다. 서버가 10분 안에 DART에서 8분기를 받아 옵니다. (DART에 없는 종목은 표시되지 않음)</div>`;
+  const eok = (v) => (v == null ? "-" : Math.round(v / 1e8).toLocaleString("ko-KR"));
+  const pct = (v) => (v == null ? "-" : Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 0 }));
+  const head = rows.map((r) => `<th>${String(r.year).slice(2)}.${r.quarter}Q</th>`).join("");
+  const op = rows.map((r) => `<td class="${r.op_profit < 0 ? "down" : ""}">${eok(r.op_profit)}</td>`).join("");
+  const debt = rows.map((r) => `<td class="${r.debt_ratio > 200 ? "warn-cell" : ""}">${pct(r.debt_ratio)}</td>`).join("");
+  const res = rows.map((r) => `<td>${pct(r.reserve_ratio)}</td>`).join("");
+  const last = rows[rows.length - 1];
+  return `<div class="fund">
+    <table class="qtab"><thead><tr><th class="l">${last.fs_div === "CFS" ? "연결" : "별도"}</th>${head}</tr></thead>
+    <tbody>
+      <tr><td class="l">영업이익(억)</td>${op}</tr>
+      <tr><td class="l">부채비율(%)</td>${debt}</tr>
+      <tr><td class="l">유보율(%)</td>${res}</tr>
+    </tbody></table>
+    <div class="fund-note muted">DART 분기 보고서 · 영업이익은 분기(3개월) 값 · 부채비율 200% 초과는 붉게 · 유보율 = (자본총계−자본금)/자본금</div>
+  </div>`;
 }
 function renderPicks() {
   const today = kstDate();
@@ -326,7 +353,7 @@ function renderPicks() {
     const since = p.first_picked_on !== today ? ` · ${p.first_picked_on.slice(5).replace("-", "/")}부터 ${days}일째` : "";
     return `<div class="pick ${p.moved ? "moved" : ""}" data-id="${p.id}">
       <input type="checkbox" data-act="moved" ${p.moved ? "checked" : ""} title="모바일에 옮김">
-      <span class="name"><b class="${isBad(p.stock_code) ? "name-bad" : ""}">${esc(p.stock_name || p.stock_code)}</b> <span class="muted">${esc(p.stock_code)}</span>${auditBadge(p.stock_code)}</span>
+      <span class="name"><b class="fund-toggle ${isBad(p.stock_code) ? "name-bad" : ""}" data-act="fund" title="눌러서 재무 요약 보기">${esc(p.stock_name || p.stock_code)}</b> <span class="muted">${esc(p.stock_code)}</span>${auditBadge(p.stock_code)}</span>
       <span class="reason" title="${esc(p.reason || "")}">${esc(p.reason || "")}</span>
       <span class="meta">${t.date === today ? t.hm : t.date.slice(5)}${since}</span>
       <span class="tools">
@@ -334,6 +361,7 @@ function renderPicks() {
         <button class="small" data-act="copy">코드 복사</button>
         <button class="small" data-act="del" title="목록에서 지우기">×</button>
       </span>
+      ${state.openFund.has(p.stock_code) ? fundCard(p.stock_code) : ""}
     </div>`;
   }).join("");
 }
@@ -558,6 +586,10 @@ function bind() {
     const id = Number(row.dataset.id);
     const p = state.picks.find((x) => x.id === id);
     const act = e.target.dataset.act;
+    if (act === "fund") {
+      state.openFund.has(p.stock_code) ? state.openFund.delete(p.stock_code) : state.openFund.add(p.stock_code);
+      renderPicks(); return;
+    }
     if (act === "copy") {
       try { await navigator.clipboard.writeText(p.stock_code); toast(`${p.stock_code} 복사됨`); }
       catch { prompt("복사해서 쓰세요", p.stock_code); }
