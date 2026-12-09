@@ -188,3 +188,9 @@ body.quiet #news-mode.on { background: #888; border-color: #888; }
 .pred-form #np-reason { width: 260px; }
 .reveal { margin: 12px 0; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; }
 #note-date { font: inherit; }
+
+/* 시황 요약 */
+#brief-card .brief ul { margin: 4px 0; padding-left: 18px; }
+#brief-card .brief li { margin: 2px 0; }
+#brief-card .brief table.mdt { margin: 6px 0; }
+#brief-card .brief p { margin: 4px 0; color: var(--muted); font-size: 12px; }

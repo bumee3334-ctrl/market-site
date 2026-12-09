@@ -22,6 +22,14 @@
 
 <main>
   <section id="tab-market" class="tab">
+    <!-- 시황 요약 (최근 노트의 '요약 (한눈에)') -->
+    <div class="card" id="brief-card">
+      <div class="card-head">
+        <h2>시황 요약 <span class="muted" id="brief-date"></span></h2>
+        <span><button class="small" id="brief-open">노트 보기</button> <button class="small" id="brief-fold">접기</button></span>
+      </div>
+      <div id="brief-body" class="md brief"></div>
+    </div>
     <!-- 손절 계산기 -->
     <div class="card" id="calc-card">
       <div class="card-head">

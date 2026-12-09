@@ -496,12 +496,29 @@ function computeCalc() {
   });
 }
 
+
+// ---------- 시황 요약 (최근 탐구 노트 맨 위 '요약 (한눈에)') ----------
+async function loadBrief() {
+  const d = await sb(`notes?select=note_date,body_md&order=note_date.desc&limit=1`);
+  const n = d[0];
+  if (!n) { $("#brief-date").textContent = ""; $("#brief-body").innerHTML = `<div class="empty-line">아직 노트가 없습니다.</div>`; return; }
+  const wd = "일월화수목금토"[new Date(n.note_date + "T00:00:00+09:00").getDay()];
+  $("#brief-date").textContent = `· ${n.note_date.slice(5).replace("-", "/")} (${wd}) 장 마감 기준`;
+  const body = n.body_md || "";
+  const s = body.search(/^##\s*요약/m);
+  if (s < 0) { $("#brief-body").innerHTML = `<div class="empty-line">이 노트에는 요약이 없습니다 (형식 v0.11부터).</div>`; return; }
+  const rest = body.slice(s);
+  const e = rest.slice(3).search(/^##\s/m);
+  const sec = (e < 0 ? rest : rest.slice(0, e + 3)).replace(/^##[^\n]*\n/, "");
+  $("#brief-body").innerHTML = mdToHtml(sec);
+}
+
 // ---------- 불러오기 ----------
 async function loadAll() {
   $("#status").textContent = "불러오는 중…";
   try {
     await loadStocks();
-    await Promise.all([loadRankings(), loadNews(), loadNewsPicks(), loadPicks()]);
+    await Promise.all([loadRankings(), loadNews(), loadNewsPicks(), loadPicks(), loadBrief().catch(console.error)]);
     renderRankings(); renderNewsAny(); renderPicks();
     const last = state.news[0] ? kstTime(state.news[0].published_at).hm : "-";
     $("#status").textContent = `최근 기사 ${last} · ${new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })} 갱신`;
@@ -512,7 +529,7 @@ async function loadAll() {
 }
 async function refreshLight() {
   try {
-    await Promise.all([loadNews(), loadNewsPicks(), loadPicks()]);
+    await Promise.all([loadNews(), loadNewsPicks(), loadPicks(), loadBrief().catch(console.error)]);
     renderNewsAny(); renderPicks();
     const last = state.news[0] ? kstTime(state.news[0].published_at).hm : "-";
     $("#status").textContent = `최근 기사 ${last} · ${new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })} 갱신`;
@@ -523,6 +540,10 @@ async function refreshLight() {
 function bind() {
   $("#tabs").onclick = (e) => { const t = e.target.dataset.tab; if (t) showTab(t); };
   $("#refresh").onclick = loadAll;
+  const fold = (v) => { $("#brief-body").hidden = v; $("#brief-fold").textContent = v ? "펼치기" : "접기"; };
+  fold(lsGet("briefFold", false));
+  $("#brief-fold").onclick = () => { const v = !$("#brief-body").hidden; lsSet("briefFold", v); fold(v); };
+  $("#brief-open").onclick = () => document.querySelector('#tabs button[data-tab="note"]').click();
   $("#quiet").checked = lsGet("quiet", false);
   document.body.classList.toggle("quiet", $("#quiet").checked);
   $("#quiet").onchange = (e) => { lsSet("quiet", e.target.checked); document.body.classList.toggle("quiet", e.target.checked); };
