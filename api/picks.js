@@ -71,6 +71,13 @@ module.exports = async (req, res) => {
       return res.json({ ok: true });
     }
 
+    if (b.action === "hide_news") {
+      const id = Number(b.id);
+      if (!id) return res.status(400).json({ error: "id가 없습니다" });
+      await sb("PATCH", `news_picks?id=eq.${id}`, { hidden: b.hidden !== false }, "return=minimal");
+      return res.json({ ok: true });
+    }
+
     return res.status(400).json({ error: "모르는 요청입니다" });
   } catch (e) {
     return res.status(500).json({ error: e.message });

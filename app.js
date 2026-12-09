@@ -8,7 +8,8 @@ const SB_KEY = "sb_publishable_pGks-JRbra2lj1ZNYHkUEg_zV_42YWI"; // 공개용 �
 const RANK_DEFAULT_INCLUDE = { "거래대금": true, "거래량": false, "상승률": false };
 const SHOW_TOP = 50;
 const NEW_ENTRY_DAYS = 5;
-const NEWS_HOURS = 36;
+const NEWS_HOURS = 36;  // 전체 뉴스 화면
+const PICKS_HOURS = 168; // 선별 뉴스 화면 (7일)
 const LS = "market-site:";
 
 const state = {
@@ -18,6 +19,7 @@ const state = {
   rankings: [], rankDate: null, prevDates: [], prevSets: {}, materials: new Map(),
   stocks: new Map(), // code -> {name, kind, audit_info}
   news: [], keywords: [], kwFilter: new Set(),
+  newsMode: "picks", picks2: [], typeFilter: new Set(),
   picks: [], picksDate: null,
 };
 
@@ -35,9 +37,18 @@ function kstTime(iso) {
   const d = new Date(new Date(iso).getTime() + 9 * 3600e3).toISOString();
   return { date: d.slice(0, 10), hm: d.slice(11, 16) };
 }
-function toast(msg) {
-  const t = $("#toast"); t.textContent = msg; t.classList.add("on");
-  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("on"), 1800);
+function toast(msg, actionLabel, action) {
+  const t = $("#toast");
+  t.textContent = msg;
+  if (actionLabel) {
+    const b = document.createElement("button");
+    b.textContent = actionLabel; b.className = "toast-btn";
+    b.onclick = () => { t.classList.remove("on", "act"); action(); };
+    t.append(" ", b);
+  }
+  t.classList.toggle("act", !!actionLabel);
+  t.classList.add("on");
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("on", "act"), actionLabel ? 6000 : 1800);
 }
 
 async function sb(path) {
@@ -158,6 +169,75 @@ function renderRankings() {
 }
 
 // ---------- 뉴스 ----------
+async function loadNewsPicks() {
+  const since = new Date(Date.now() - PICKS_HOURS * 3600e3).toISOString();
+  const all = [];
+  for (let off = 0; off < 5000; off += 1000) {
+    const page = await sb(`news_picks?select=id,review_id,material_type,stocks,reason,importance,created_at,news(title,url,publisher,published_at),news_reviews(window_end,reviewed_count)&created_at=gte.${since}&hidden=is.false&order=review_id.desc,importance.desc,id.asc&limit=1000&offset=${off}`);
+    all.push(...page);
+    if (page.length < 1000) break;
+  }
+  state.picks2 = all;
+}
+function stockCodeByName(names) {
+  const first = String(names || "").split(",")[0].trim();
+  if (!first) return null;
+  for (const s of state.stocks.values()) if (s.name === first) return s;
+  return null;
+}
+function renderPicksNews() {
+  const q = $("#news-q").value.trim();
+  const topOnly = $("#news-hl").checked;
+  const counts = {};
+  for (const p of state.picks2) { const t = p.material_type || "기타"; counts[t] = (counts[t] || 0) + 1; }
+  const types = Object.keys(counts).sort((x, y) => counts[y] - counts[x]);
+  $("#kw-chips").innerHTML =
+    `<span class="chip ${state.typeFilter.size === 0 ? "on" : ""}" data-type="">전체 ${state.picks2.length}</span>` +
+    types.map((t) => `<span class="chip ${state.typeFilter.has(t) ? "on" : ""}" data-type="${esc(t)}">${esc(t)} ${counts[t]}</span>`).join("");
+  const today = kstDate();
+  const batches = new Map();
+  for (const p of state.picks2) {
+    const n = p.news || {};
+    if (state.typeFilter.size && !state.typeFilter.has(p.material_type || "기타")) continue;
+    if (topOnly && p.importance < 3) continue;
+    if (q && !`${n.title} ${p.reason || ""} ${p.stocks || ""}`.includes(q)) continue;
+    if (!batches.has(p.review_id)) batches.set(p.review_id, []);
+    batches.get(p.review_id).push(p);
+  }
+  const out = [];
+  for (const items of batches.values()) {
+    const rv = items[0].news_reviews || {};
+    const t = rv.window_end ? kstTime(rv.window_end) : null;
+    const when = t ? (t.date === today ? t.hm : `${t.date.slice(5).replace("-", "/")} ${t.hm}`) : "";
+    out.push(`<div class="batch-head">${esc(when)} 선별 <span class="muted">· ${rv.reviewed_count ?? "?"}건 중 ${items.length}건</span></div>`);
+    for (const p of items) {
+      const n = p.news || {};
+      const s = stockCodeByName(p.stocks);
+      out.push(`<div class="news pick-news imp${p.importance}">
+        <div class="line">
+          <span class="time stars">${"★".repeat(p.importance)}</span>
+          <a href="${esc(n.url)}" target="_blank" rel="noopener">${p.material_type ? `<span class="mtype">${esc(p.material_type)}</span>` : ""}${esc(n.title)}</a>
+          <span class="pub">${esc(n.publisher || "")}</span>
+          <button class="small" data-pick="${esc(s ? s.stock_code : "")}" data-name="${esc(s ? s.name : "")}" data-reason="${esc(p.reason || n.title)}" data-src="선별">담기</button>
+          <button class="small del-news" data-hide="${p.id}" title="이 뉴스 지우기">×</button>
+        </div>
+        <div class="why">${p.stocks ? `<b>${esc(p.stocks)}</b> · ` : ""}${esc(p.reason || "")}</div>
+      </div>`);
+    }
+  }
+  $("#news-list").innerHTML = out.length ? out.join("") : `<div class="empty-line">${state.picks2.length ? "조건에 맞는 선별 뉴스가 없습니다." : "아직 선별된 뉴스가 없습니다. 평일 07:30부터 선별됩니다."}</div>`;
+}
+function setNewsMode(mode) {
+  state.newsMode = mode; lsSet("newsMode", mode);
+  const all = mode === "all";
+  $("#news-title").textContent = all ? "전체 뉴스" : "Claude 선별 뉴스";
+  $("#news-mode").textContent = all ? "선별" : "전체";
+  $("#news-mode").classList.toggle("on", all);
+  $("#news-hl-label").textContent = all ? "강조만" : "★★★만";
+  $("#news-hl").checked = false;
+  renderNewsAny();
+}
+function renderNewsAny() { state.newsMode === "all" ? renderNews() : renderPicksNews(); }
 async function loadNews() {
   const since = new Date(Date.now() - NEWS_HOURS * 3600e3).toISOString();
   const kws = await sb(`keywords?select=id,keyword&active=eq.true&order=id`);
@@ -393,8 +473,8 @@ async function loadAll() {
   $("#status").textContent = "불러오는 중…";
   try {
     await loadStocks();
-    await Promise.all([loadRankings(), loadNews(), loadPicks()]);
-    renderRankings(); renderNews(); renderPicks();
+    await Promise.all([loadRankings(), loadNews(), loadNewsPicks(), loadPicks()]);
+    renderRankings(); renderNewsAny(); renderPicks();
     const last = state.news[0] ? kstTime(state.news[0].published_at).hm : "-";
     $("#status").textContent = `최근 기사 ${last} · ${new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })} 갱신`;
   } catch (e) {
@@ -404,8 +484,8 @@ async function loadAll() {
 }
 async function refreshLight() {
   try {
-    await Promise.all([loadNews(), loadPicks()]);
-    renderNews(); renderPicks();
+    await Promise.all([loadNews(), loadNewsPicks(), loadPicks()]);
+    renderNewsAny(); renderPicks();
     const last = state.news[0] ? kstTime(state.news[0].published_at).hm : "-";
     $("#status").textContent = `최근 기사 ${last} · ${new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })} 갱신`;
   } catch (e) { console.error(e); }
@@ -423,16 +503,41 @@ function bind() {
   $("#rank-etf").onchange = (e) => { state.rankInclude[state.rankList] = e.target.checked; lsSet("rankInclude", state.rankInclude); renderRankings(); };
   state.rankInclude = { ...RANK_DEFAULT_INCLUDE, ...lsGet("rankInclude", {}) };
 
-  $("#news-q").oninput = renderNews;
-  $("#news-hl").onchange = renderNews;
+  $("#news-q").oninput = renderNewsAny;
+  $("#news-hl").onchange = renderNewsAny;
+  $("#news-mode").onclick = () => setNewsMode(state.newsMode === "all" ? "picks" : "all");
+  state.newsMode = lsGet("newsMode", "picks");
   $("#kw-chips").onclick = (e) => {
+    const ty = e.target.dataset.type;
+    if (ty !== undefined) {
+      if (ty === "") state.typeFilter.clear();
+      else state.typeFilter.has(ty) ? state.typeFilter.delete(ty) : state.typeFilter.add(ty);
+      renderPicksNews(); return;
+    }
     const k = e.target.dataset.kw; if (k === undefined) return;
     if (k === "") state.kwFilter.clear();
     else { const id = Number(k); state.kwFilter.has(id) ? state.kwFilter.delete(id) : state.kwFilter.add(id); }
     renderNews();
   };
-  $("#news-list").onclick = (e) => {
+  $("#news-list").onclick = async (e) => {
     if (e.target.dataset.more !== undefined) { const s = e.target.nextElementSibling; s.hidden = !s.hidden; return; }
+    const hid = e.target.dataset.hide;
+    if (hid) {
+      const id = Number(hid);
+      const removed = state.picks2.find((x) => x.id === id);
+      await withPass(async () => {
+        await api({ action: "hide_news", id, hidden: true });
+        state.picks2 = state.picks2.filter((x) => x.id !== id);
+        renderPicksNews();
+        toast("뉴스를 지웠습니다", "되돌리기", async () => {
+          await withPass(async () => {
+            await api({ action: "hide_news", id, hidden: false });
+            if (removed) { state.picks2.push(removed); state.picks2.sort((x, y) => y.review_id - x.review_id || y.importance - x.importance || x.id - y.id); }
+            renderPicksNews();
+          });
+        });
+      });
+    }
   };
 
   // 담기 버튼 (뉴스, 순위 공통)
@@ -483,6 +588,7 @@ function bind() {
 }
 
 bind();
+setNewsMode(state.newsMode);
 showTab(defaultTab());
 renderCalc();
 loadAll();

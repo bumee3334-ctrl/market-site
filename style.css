@@ -145,3 +145,18 @@ body.quiet .name-bad { color: inherit; }
 .rank td.mat { font-size: 12px; }
 .mat-link { color: var(--accent); text-decoration: none; }
 .mat-link:hover { text-decoration: underline; }
+
+/* Claude 선별 뉴스 */
+.batch-head { font-size: 12px; font-weight: 600; color: var(--accent); padding: 8px 0 2px; border-bottom: 1px solid var(--line); }
+.pick-news .stars { color: #b8860b; font-size: 11px; letter-spacing: -1px; }
+.pick-news .why { margin-left: 52px; font-size: 12px; color: #555; }
+.pick-news.imp3 a { font-weight: 600; }
+.mtype { font-size: 11px; border: 1px solid var(--accent); color: var(--accent); border-radius: 4px; padding: 0 4px; margin-right: 5px; white-space: nowrap; }
+#news-mode.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+body.quiet .pick-news .stars { color: #888; }
+body.quiet #news-mode.on { background: #888; border-color: #888; }
+@media (max-width: 700px) { .pick-news .why { margin-left: 0; } }
+.del-news { color: var(--muted); padding: 2px 6px; }
+.del-news:hover { color: var(--warn); border-color: var(--warn); }
+#toast.act { pointer-events: auto; }
+.toast-btn { background: none; border: 1px solid #888; color: #fff; padding: 0 8px; margin-left: 8px; font-size: 12px; }

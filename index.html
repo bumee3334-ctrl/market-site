@@ -62,10 +62,11 @@
       <!-- 뉴스 -->
       <div class="card" id="news-card">
         <div class="card-head">
-          <h2>뉴스</h2>
+          <h2 id="news-title">Claude 선별 뉴스</h2>
           <div class="head-tools">
             <input type="search" id="news-q" placeholder="제목 검색">
-            <label class="switch"><input type="checkbox" id="news-hl"> 강조만</label>
+            <label class="switch"><input type="checkbox" id="news-hl"> <span id="news-hl-label">★★★만</span></label>
+            <button id="news-mode" class="small" title="선별 뉴스와 전체 뉴스를 바꿔 봄">전체</button>
           </div>
         </div>
         <div id="kw-chips" class="chips"></div>
