@@ -10,13 +10,24 @@ today = datetime.now(KST).date().isoformat()
 if not sb.get("rankings", f"select=rank&trade_date=eq.{today}&limit=1"):
     raise SystemExit
 
-open_ = sb.get("predictions", f"select=id,stock_code,direction,target_type&verdict=is.null&note_date=lt.{today}&limit=500") or []
+open_ = sb.get("predictions", f"select=id,stock_code,theme_code,direction,target_type&verdict=is.null&note_date=lt.{today}&limit=500") or []
+themes = {t["theme_code"]: t for t in (sb.get("themes_daily", f"select=theme_code,rank,change_rate&trade_date=eq.{today}&limit=2000") or [])}
 if not open_:
     raise SystemExit
 cache, done = {}, 0
 for p in open_:
-    if p["target_type"] != "종목" or not p.get("stock_code"):
-        v, ch = "판정 불가", None  # 테마 예측은 키움 테마 데이터 수집 전까지 판정 불가
+    if p["target_type"] == "테마":
+        # 기준서 채점 규칙: 상승(이어짐) = 등락률 > 0% 그리고 등락률 상위 20개 안, 하락(꺼짐) = 등락률 < 0%
+        t = themes.get(p.get("theme_code") or "")
+        ch = t["change_rate"] if t else None
+        if ch is None or ch == 0:
+            v = "판정 불가"
+        elif p["direction"] == "상승":
+            v = "맞음" if ch > 0 and (t["rank"] or 999) <= 20 else "틀림"
+        else:
+            v = "맞음" if ch < 0 else "틀림"
+    elif not p.get("stock_code"):
+        v, ch = "판정 불가", None
     else:
         code = p["stock_code"]
         if code not in cache:
