@@ -170,3 +170,21 @@ body.quiet #news-mode.on { background: #888; border-color: #888; }
 .qtab td.warn-cell { color: var(--warn); font-weight: 600; }
 .fund .fund-note { font-size: 11px; margin-top: 4px; }
 @media (max-width: 700px) { .fund { margin-left: 0; } }
+
+/* ② 탐구 노트 */
+.md h2 { font-size: 16px; margin: 16px 0 6px; }
+.md h3 { font-size: 14px; margin: 14px 0 6px; border-bottom: 1px solid var(--line); padding-bottom: 2px; }
+.md h4 { font-size: 13px; margin: 10px 0 4px; color: #555; }
+.md h5 { font-size: 12px; margin: 8px 0 4px; }
+.md p { margin: 4px 0; }
+.mdt { margin: 4px 0 8px; font-size: 12.5px; }
+.mdt th, .mdt td { border-bottom: 1px solid #eee; padding: 3px 6px; text-align: left; vertical-align: top; }
+.mdt th { color: var(--muted); font-weight: normal; background: #fafaf8; }
+.mdt td.ok { color: var(--accent); font-weight: 600; }
+.mdt td.ng { color: var(--warn); font-weight: 600; }
+.note-form { display: flex; gap: 6px; align-items: flex-start; flex-wrap: wrap; margin: 4px 0 8px; font-size: 13px; }
+.note-form textarea { flex: 1; min-width: 260px; font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+.pred-form input { width: 160px; }
+.pred-form #np-reason { width: 260px; }
+.reveal { margin: 12px 0; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; }
+#note-date { font: inherit; }

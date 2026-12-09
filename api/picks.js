@@ -78,6 +78,37 @@ module.exports = async (req, res) => {
       return res.json({ ok: true });
     }
 
+    if (b.action === "note_user") {
+      const d = String(b.note_date || "");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return res.status(400).json({ error: "날짜가 이상합니다" });
+      const patch = { updated_at: new Date().toISOString() };
+      if (typeof b.user_view === "string") patch.user_view = b.user_view.slice(0, 2000);
+      if (b.user_mood === null || ["강", "중", "약"].includes(b.user_mood)) patch.user_mood = b.user_mood;
+      if (typeof b.user_lesson === "string") patch.user_lesson = b.user_lesson.slice(0, 1000);
+      await sb("PATCH", `notes?note_date=eq.${d}`, patch, "return=minimal");
+      return res.json({ ok: true });
+    }
+
+    if (b.action === "add_prediction") {
+      const d = String(b.note_date || "");
+      const code = String(b.stock_code || "");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !/^[0-9A-Z]{6,7}$/.test(code)) return res.status(400).json({ error: "날짜나 종목이 이상합니다" });
+      if (!["상승", "하락"].includes(b.direction)) return res.status(400).json({ error: "방향은 상승/하락" });
+      await sb("POST", "predictions", [{
+        note_date: d, predictor: "범식", target_type: "종목", target_name: String(b.target_name || code).slice(0, 40),
+        stock_code: code, direction: b.direction, reason: String(b.reason || "").slice(0, 200),
+        confidence: [1, 2, 3].includes(b.confidence) ? b.confidence : 2,
+      }], "return=minimal");
+      return res.json({ ok: true });
+    }
+
+    if (b.action === "delete_prediction") {
+      const id = Number(b.id);
+      if (!id) return res.status(400).json({ error: "id가 없습니다" });
+      await sb("DELETE", `predictions?id=eq.${id}&predictor=eq.%EB%B2%94%EC%8B%9D&verdict=is.null`, null, "return=minimal");
+      return res.json({ ok: true });
+    }
+
     return res.status(400).json({ error: "모르는 요청입니다" });
   } catch (e) {
     return res.status(500).json({ error: e.message });

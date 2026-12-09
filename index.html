@@ -94,7 +94,18 @@
   </section>
 
   <section id="tab-note" class="tab">
-    <div class="card empty">② 탐구 노트는 3단계에서 만듭니다. (날짜별 노트, 범식님 선택 칸 입력)</div>
+    <div class="card">
+      <div class="card-head">
+        <h2>탐구 노트 <span id="note-acc" class="muted small-text"></span></h2>
+        <div class="head-tools">
+          <button id="note-prev" class="small">◀</button>
+          <select id="note-date"></select>
+          <button id="note-next" class="small">▶</button>
+        </div>
+      </div>
+      <div id="note-user"></div>
+      <div id="note-body" class="md"></div>
+    </div>
   </section>
   <section id="tab-study" class="tab">
     <div class="card empty">③ 종목탐구는 4단계에서 만듭니다. (재료 탐색, DART 공시·재무)</div>

@@ -625,3 +625,152 @@ showTab(defaultTab());
 renderCalc();
 loadAll();
 setInterval(refreshLight, 5 * 60e3); // 뉴스·담은 종목은 5분마다 새로
+
+// ---------- ② 탐구 노트 ----------
+const noteState = { dates: [], date: null, note: null, preds: [], showClaude: false };
+
+function mdToHtml(md) {
+  // 노트용 간단 마크다운: 제목, 표, 목록, 문단
+  const lines = String(md || "").split("\n");
+  const out = [];
+  let i = 0;
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\[(.+?)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  while (i < lines.length) {
+    const l = lines[i];
+    if (/^\s*\|/.test(l)) {
+      const rows = [];
+      while (i < lines.length && /^\s*\|/.test(lines[i])) { rows.push(lines[i]); i++; }
+      const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const body = rows.filter((r) => !/^[\s|:-]+$/.test(r));
+      const [head, ...rest] = body;
+      out.push(`<table class="mdt"><thead><tr>${cells(head).map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${
+        rest.map((r) => `<tr>${cells(r).map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
+      continue;
+    }
+    const h = l.match(/^(#{1,4})\s+(.*)/);
+    if (h) { out.push(`<h${h[1].length + 1}>${inline(h[2])}</h${h[1].length + 1}>`); i++; continue; }
+    if (/^\s*[-*]\s+/.test(l)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) { items.push(lines[i].replace(/^\s*[-*]\s+/, "")); i++; }
+      out.push(`<ul>${items.map((t) => `<li>${inline(t)}</li>`).join("")}</ul>`);
+      continue;
+    }
+    if (l.trim()) out.push(`<p>${inline(l)}</p>`);
+    i++;
+  }
+  return out.join("");
+}
+
+async function loadNoteDates() {
+  const d = await sb(`notes?select=note_date&order=note_date.desc&limit=400`);
+  noteState.dates = d.map((x) => x.note_date);
+  $("#note-date").innerHTML = noteState.dates.map((x) => `<option value="${x}">${x}</option>`).join("") || `<option>노트 없음</option>`;
+  if (!noteState.date && noteState.dates.length) noteState.date = noteState.dates[0];
+  if (noteState.date) $("#note-date").value = noteState.date;
+}
+async function loadNote() {
+  if (!noteState.date) { renderNote(); return; }
+  const [n, p, acc] = await Promise.all([
+    sb(`notes?note_date=eq.${noteState.date}&select=*`),
+    sb(`predictions?note_date=eq.${noteState.date}&select=*&order=predictor,id`),
+    sb(`predictions?select=predictor,verdict,result_date,id&verdict=in.(맞음,틀림)&order=result_date.desc,id.desc&limit=200`),
+  ]);
+  noteState.note = n[0] || null;
+  noteState.preds = p;
+  const by = {};
+  for (const r of acc) { (by[r.predictor] ||= []).length < 20 && by[r.predictor].push(r); }
+  const pct = (k) => (by[k] && by[k].length ? `${Math.round((100 * by[k].filter((x) => x.verdict === "맞음").length) / by[k].length)}% (${by[k].length}건)` : "-");
+  $("#note-acc").textContent = `최근 20건 적중률 · Claude ${pct("Claude")} · 범식 ${pct("범식")}`;
+  noteState.showClaude = !!(noteState.note && noteState.note.user_view);
+  renderNote();
+}
+function predRows(list, mine) {
+  if (!list.length) return `<div class="empty-line">${mine ? "아직 예측이 없습니다 (선택)." : "없음"}</div>`;
+  return `<table class="mdt"><thead><tr><th>대상</th><th>방향</th><th>재료</th><th>근거</th><th>확신도</th><th>결과</th><th>판정</th>${mine ? "<th></th>" : ""}</tr></thead><tbody>${
+    list.map((p) => `<tr><td>${esc(p.target_name)} <span class="muted">${esc(p.stock_code || "")}</span></td><td>${esc(p.direction)}</td><td>${esc(p.material_type || "")}</td>
+      <td>${esc(p.reason || "")}</td><td>${p.confidence || ""}</td>
+      <td>${p.result_change == null ? "" : `${p.result_change > 0 ? "+" : ""}${Number(p.result_change).toFixed(2)}%`}</td>
+      <td class="${p.verdict === "맞음" ? "ok" : p.verdict === "틀림" ? "ng" : ""}">${esc(p.verdict || "채점 전")}</td>
+      ${mine ? `<td>${p.verdict ? "" : `<button class="small" data-delpred="${p.id}">×</button>`}</td>` : ""}</tr>`).join("")}</tbody></table>`;
+}
+function renderNote() {
+  const n = noteState.note;
+  if (!n) {
+    $("#note-user").innerHTML = "";
+    $("#note-body").innerHTML = `<div class="empty-line">아직 노트가 없습니다. 평일 16:37에 Claude가 그날 노트를 씁니다.</div>`;
+    return;
+  }
+  const body = n.body_md || "";
+  const at = (n) => { const i = body.search(new RegExp(`^##\\s*${n}\\.`, "m")); return i < 0 ? null : i; };
+  const part = (from, to) => { const s = at(from); if (s == null) return ""; const e = to != null && at(to) != null ? at(to) : body.length; return body.slice(s, e); };
+  const facts = at(2) != null ? body.slice(0, at(2)) : body;
+  const claude = part(3, 5);
+  const scoring = part(6, 7);
+  const mine = noteState.preds.filter((p) => p.predictor === "범식");
+  const cl = noteState.preds.filter((p) => p.predictor === "Claude");
+  $("#note-body").innerHTML =
+    mdToHtml(facts) +
+    `<h3>2. 내 해석 (선택 · Claude 분석 보기 전에)</h3>
+     <div class="note-form">
+       <textarea id="nu-view" rows="3" placeholder="오늘 주도 테마와 그 이유">${esc(n.user_view || "")}</textarea>
+       <label>시장 분위기 <select id="nu-mood"><option value="">-</option>${["강", "중", "약"].map((m) => `<option ${n.user_mood === m ? "selected" : ""}>${m}</option>`).join("")}</select></label>
+       <button class="small" id="nu-save-view">저장</button>
+     </div>` +
+    (noteState.showClaude
+      ? mdToHtml(claude) + `<h3>5. 내일 예측</h3><h4>Claude</h4>${predRows(cl, false)}`
+      : `<div class="reveal"><button id="show-claude">Claude 분석 보기</button><span class="muted"> 내 해석을 먼저 쓰면 Claude 분석과 비교하기 좋습니다 (기준서 2절)</span></div>`) +
+    `<h4>범식 (선택)</h4>${predRows(mine, true)}
+     <div class="note-form pred-form">
+       <input id="np-stock" list="stock-options" placeholder="종목">
+       <select id="np-dir"><option>상승</option><option>하락</option></select>
+       <input id="np-reason" placeholder="근거 한 줄">
+       <select id="np-conf"><option value="1">확신 1</option><option value="2" selected>확신 2</option><option value="3">확신 3</option></select>
+       <button class="small" id="np-add">예측 추가</button>
+     </div>
+     ${mdToHtml(scoring)}
+     <h3>7. 오늘의 교훈 (선택)</h3>
+     <div class="note-form">
+       <textarea id="nu-lesson" rows="2" placeholder="1~3줄">${esc(n.user_lesson || "")}</textarea>
+       <button class="small" id="nu-save-lesson">저장</button>
+     </div>
+     <div class="muted small-text">형식 ${esc(n.format_version)} · ${esc(n.data_missing || "")}</div>`;
+}
+async function saveNoteUser(fields) {
+  await withPass(async () => {
+    await api({ action: "note_user", note_date: noteState.date, ...fields });
+    toast("저장했습니다");
+    await loadNote();
+  });
+}
+function bindNote() {
+  $("#note-date").onchange = (e) => { noteState.date = e.target.value; loadNote(); };
+  const step = (d) => {
+    const i = noteState.dates.indexOf(noteState.date) + d;
+    if (i >= 0 && i < noteState.dates.length) { noteState.date = noteState.dates[i]; $("#note-date").value = noteState.date; loadNote(); }
+  };
+  $("#note-prev").onclick = () => step(1);
+  $("#note-next").onclick = () => step(-1);
+  $("#note-body").addEventListener("click", async (e) => {
+    const t = e.target;
+    if (t.id === "show-claude") { noteState.showClaude = true; renderNote(); }
+    if (t.id === "nu-save-view") saveNoteUser({ user_view: $("#nu-view").value, user_mood: $("#nu-mood").value || null });
+    if (t.id === "nu-save-lesson") saveNoteUser({ user_lesson: $("#nu-lesson").value });
+    if (t.id === "np-add") {
+      const s = parseStockInput($("#np-stock").value);
+      if (!s) { toast("목록에서 종목을 골라 주세요"); return; }
+      await withPass(async () => {
+        await api({ action: "add_prediction", note_date: noteState.date, target_name: s.name, stock_code: s.stock_code,
+          direction: $("#np-dir").value, reason: $("#np-reason").value, confidence: Number($("#np-conf").value) });
+        await loadNote();
+      });
+    }
+    if (t.dataset.delpred) {
+      await withPass(async () => { await api({ action: "delete_prediction", id: Number(t.dataset.delpred) }); await loadNote(); });
+    }
+  });
+}
+bindNote();
+document.querySelector('#tabs button[data-tab="note"]').addEventListener("click", async () => {
+  if (!noteState.dates.length) { await loadNoteDates(); await loadNote(); }
+});
+if (state.tab === "note") loadNoteDates().then(loadNote);
